@@ -2245,8 +2245,28 @@ body:not(.messages-mode) { overflow-y: visible !important; }
 
 
 
+    function chronicleUploadMillis(chronicle, fallbackIndex=0) {
+      const raw = chronicle && (chronicle.uploadedAt ?? chronicle.createdAt ?? chronicle.created_at);
+      if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+      if (raw && typeof raw.toMillis === "function") return raw.toMillis();
+      if (raw && typeof raw.seconds === "number") return raw.seconds * 1000;
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      // Los registros antiguos sin fecha de subida conservan su orden relativo,
+      // y quedan detrás de las crónicas que sí tienen una fecha verificable.
+      const idMatch = String(chronicle?.id || "").match(/(?:^|_)(\d{10,})$/);
+      if (idMatch) return Number(idMatch[1]);
+      return 0 - fallbackIndex;
+    }
+    function getChroniclesByUploadDate() {
+      return (state.chronicles || []).map((chronicle, index) => ({ chronicle, index }))
+        .sort((a, b) => chronicleUploadMillis(b.chronicle, b.index) - chronicleUploadMillis(a.chronicle, a.index) || a.index - b.index)
+        .map(item => item.chronicle);
+    }
     function renderChronicles() {
-      document.getElementById("chroniclesList").innerHTML = state.chronicles.map(c => {
+      document.getElementById("chroniclesList").innerHTML = getChroniclesByUploadDate().map(c => {
         const img = safePhotoSrc(c.image);
         return `<article class="card chronicle-card">${img?`<img class="chronicle-image" src="${escapeHtml(img)}" alt="${escapeHtml(c.title)}" loading="lazy" />`:''}<span class="meta-date">${escapeHtml(c.date)}</span><h3 style="margin:0.3rem 0 0.55rem;">${escapeHtml(c.title)}</h3><div class="chronicle-copy"><p>${escapeHtml(c.body)}</p></div></article>`;
       }).join("");
@@ -2796,7 +2816,7 @@ body:not(.messages-mode) { overflow-y: visible !important; }
         const ph = safePhotoSrc(n.photo);
         return `<div class="admin-item-row"><div style="display:flex; align-items:center; gap:0.65rem;">${ph?`<img src="${escapeHtml(ph)}" class="npc-thumb" alt="" />`:''}<div><strong>${escapeHtml(n.name)}</strong><div class="meta-date">${escapeHtml(n.type||"Profesor")} · ${escapeHtml(n.role)} · ${escapeHtml(n.house)}</div></div></div><div style="display:flex; gap:0.4rem;"><button class="btn-outline-gold" style="color:var(--ink-dark);" onclick="editNpc('${escapeHtml(n.id)}')">Editar</button><button class="btn-danger" onclick="deleteNpc('${escapeHtml(n.id)}')">Quitar</button></div></div>`;
       }).join("");
-      document.getElementById("adminChroniclesList").innerHTML = state.chronicles.map(c => `<div class="admin-item-row"><div><strong>${escapeHtml(c.title)}</strong><div class="meta-date">${escapeHtml(c.date)}</div></div><div style="display:flex; gap:0.4rem;"><button class="btn-outline-gold" style="color:var(--ink-dark);" onclick="editChron('${escapeHtml(c.id)}')">Editar</button><button class="btn-danger" onclick="deleteChronicle('${escapeHtml(c.id)}')">Borrar</button></div></div>`).join("");
+      document.getElementById("adminChroniclesList").innerHTML = getChroniclesByUploadDate().map(c => `<div class="admin-item-row"><div><strong>${escapeHtml(c.title)}</strong><div class="meta-date">${escapeHtml(c.date)}</div></div><div style="display:flex; gap:0.4rem;"><button class="btn-outline-gold" style="color:var(--ink-dark);" onclick="editChron('${escapeHtml(c.id)}')">Editar</button><button class="btn-danger" onclick="deleteChronicle('${escapeHtml(c.id)}')">Borrar</button></div></div>`).join("");
       renderAdminCharacterDirectory(document.getElementById("adminCharacterSearch")?.value||"");
     }
 
@@ -2861,10 +2881,12 @@ body:not(.messages-mode) { overflow-y: visible !important; }
     async function saveChronicleAdmin() {
       if (!(await ensureAdminPassword())) return;
       const id = document.getElementById("editChronId").value || ("c_"+Date.now());
-      const chronicle = { id, title:document.getElementById("chronTitleInput").value.trim(), date:document.getElementById("chronDateInput").value.trim()||"Ciclo Actual", image:document.getElementById("chronImgInput").value.trim(), body:document.getElementById("chronBodyInput").value.trim() };
+      const existingIndex = state.chronicles.findIndex(c=>c.id===id);
+      const existingChronicle = existingIndex >= 0 ? state.chronicles[existingIndex] : null;
+      const chronicle = { id, title:document.getElementById("chronTitleInput").value.trim(), date:document.getElementById("chronDateInput").value.trim()||"Ciclo Actual", image:document.getElementById("chronImgInput").value.trim(), body:document.getElementById("chronBodyInput").value.trim(), uploadedAt:existingChronicle?.uploadedAt || existingChronicle?.createdAt || Date.now() };
       if (!chronicle.title || !chronicle.body) { showToast("Completa título y relato."); return; }
       if (getScriptUrl()) { const res = await apiPost({ action:"saveChronicle", password:state.adminPasswordCache, chronicle }); if (!res.ok) { showToast(res.error); return; } }
-      const i = state.chronicles.findIndex(c=>c.id===id); if (i>=0) state.chronicles[i]=chronicle; else state.chronicles.unshift(chronicle);
+      const i = existingIndex; if (i>=0) state.chronicles[i]=chronicle; else state.chronicles.unshift(chronicle);
       persistLocalData(); resetChronForm(); renderChronicles(); renderAdminLists(); showToast("Crónica guardada.");
     }
     function editChron(id) {
