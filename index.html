@@ -241,6 +241,11 @@ window.navigateTo = function(view, ...args) { if (view === 'mensajes') view = 'i
     .npc-dorm-copy { min-width:0; display:flex; flex-direction:column; justify-content:center; padding: .35rem .4rem .35rem 0; }
     .npc-dorm-kicker { font:600 .68rem 'Cinzel',serif; letter-spacing:.19em; text-transform:uppercase; color:var(--dorm-primary); margin-bottom:.42rem; }
     .npc-dorm-copy h3 { font:600 1.12rem 'Cinzel',serif; letter-spacing:.07em; line-height:1.25; margin:0 0 .55rem; overflow-wrap:anywhere; }
+    .npc-directory-affinity { display:inline-flex; align-items:center; gap:.32rem; margin-left:.45rem; vertical-align:middle; white-space:nowrap; font-family:Arial,sans-serif; letter-spacing:0; font-size:.78rem; }
+    .npc-directory-affinity-hearts { display:inline-flex; gap:2px; align-items:center; }
+    .npc-directory-affinity-heart { font-size:1rem; line-height:1; text-shadow:0 1px 1px rgba(0,0,0,.18); }
+    .npc-directory-affinity-count { font:600 .68rem 'Cinzel',serif; opacity:.85; }
+    .npc-directory-affinity-empty { font:italic .65rem 'Lora',serif; opacity:.7; }
     .npc-dorm-field { margin:.24rem 0 .6rem; padding:.42rem .55rem; border:1px solid color-mix(in srgb,var(--dorm-primary) 75%, transparent); background:rgba(255,255,255,.28); border-radius:4px; font-size:.82rem; line-height:1.35; }
     .npc-dorm-description { font-size:.79rem; line-height:1.45; margin:.1rem 0 .65rem; opacity:.88; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
     .npc-dorm-footer { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-top:auto; padding-top:.45rem; border-top:1px solid color-mix(in srgb,var(--dorm-primary) 55%, transparent); font-size:.7rem; letter-spacing:.06em; }
@@ -1935,13 +1940,45 @@ body:not(.messages-mode) { overflow-y: visible !important; }
           <div class="npc-dorm-portrait" onclick="event.stopPropagation(); const img=this.querySelector('img'); if(img) openImageLightbox(img.src,img.alt)">${avatar}</div>
           <div class="npc-dorm-copy">
             <div class="npc-dorm-kicker">${escapeHtml(house)} · ${escapeHtml(type)}</div>
-            <h3>${escapeHtml(n.name)}</h3>
+            <h3>${escapeHtml(n.name)}${!n.isPlayerCharacter ? `<span class="npc-directory-affinity" id="npcAffinityBadge-${escapeHtml(n.id)}" aria-label="Afinidad de tu personaje con ${escapeHtml(n.name)}"><span class="npc-directory-affinity-empty">Cargando vínculo…</span></span>` : ''}</h3>
             <div class="npc-dorm-field"><strong>${type === "Estudiante" ? "Clase / Cargo" : "Asignatura / Cargo"}</strong><br>${escapeHtml(role)}</div>
             ${description ? `<p class="npc-dorm-description">${escapeHtml(description)}</p>` : ""}
             <div class="npc-dorm-footer"><span>Ver perfil del personaje</span><span class="npc-dorm-seal">${seal}　→</span></div>
           </div>
         </article>`;
       }).join("");
+      loadNpcDirectoryAffinities(list);
+    }
+
+    async function loadNpcDirectoryAffinities(npcList) {
+      const uid = state.user?.uid;
+      const characterId = activeCharacterId;
+      const hasCharacter = !!(uid && characterId && legaciesCharacters.some(c => c.id === characterId));
+      for (const npc of npcList.filter(n => !n.isPlayerCharacter)) {
+        const badge = document.getElementById(`npcAffinityBadge-${npc.id}`);
+        if (!badge) continue;
+        if (!hasCharacter) {
+          badge.innerHTML = '<span class="npc-directory-affinity-empty">♥ Afinidad</span>';
+          continue;
+        }
+        try {
+          const snap = await affinityDocRef(uid, characterId, npc.id).get();
+          const raw = snap.exists ? snap.data() : {};
+          const legacyFirst = Array.isArray(raw.stage1) ? normalizeAffinityColor(raw.stage1[0]) : 'yellow';
+          const initial = normalizeAffinityColor(raw.initialHeart ?? legacyFirst);
+          const colors = initial === 'red'
+            ? Array.from({length:5}, (_,i) => normalizeAffinityColor(raw.expandedHearts?.[i] ?? raw.stage2?.[i]))
+            : [initial];
+          const hearts = colors.map(color => {
+            const hex = AFFINITY_COLORS[color]?.hex || AFFINITY_COLORS.yellow.hex;
+            return `<span class="npc-directory-affinity-heart" style="color:${hex}" title="${escapeHtml(AFFINITY_COLORS[color]?.label || 'Amarillo')}">♥</span>`;
+          }).join('');
+          badge.innerHTML = `<span class="npc-directory-affinity-hearts">${hearts}</span><span class="npc-directory-affinity-count">${colors.length} ${colors.length === 1 ? 'corazón' : 'corazones'}</span>`;
+        } catch (error) {
+          badge.innerHTML = '<span class="npc-directory-affinity-empty">Afinidad no disponible</span>';
+          console.warn('No se pudo cargar la afinidad del directorio:', npc.id, error);
+        }
+      }
     }
 
     async function openCharacterProfile(npcId) {
